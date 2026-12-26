@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zehrammm</title>
+<meta name="claude:search" content="A 3D flower bouquet built from thousands of zeros and ones in many colors on a black screen. Drag to rotate it in any direction, pinch or scroll to zoom, and watch the flowers morph smoothly between three styles.">
+<style>
+:root{color-scheme:dark;--bg:#000;--ink:#ffc2d9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+button{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font-size:24px;line-height:1;cursor:pointer}
+#tx{position:fixed;left:0;right:0;top:calc(64px + env(safe-area-inset-top,0px));text-align:center;pointer-events:none;color:var(--ink);font-family:Georgia,serif;font-style:italic;text-shadow:0 0 18px #ff2d75}
+#tx div{opacity:0;animation:gel 3s ease-out forwards}
+#tx .ad{font-size:clamp(46px,15vw,88px);font-weight:bold;animation-delay:1s}
+#tx .sev{font-size:clamp(22px,7vw,38px);margin-top:4px;animation-delay:3.5s}
+@keyframes gel{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+#mu{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:64px;width:44px;height:44px;border-radius:22px;border:1px solid var(--ink);background:var(--bg);display:flex;align-items:center;overflow:hidden;box-sizing:border-box;transition:width .35s ease}
+#mu.open{width:90px}
+#mu button{position:static;top:auto;right:auto;width:auto;height:100%;border:0;border-radius:0;background:transparent;color:var(--ink);font-size:18px;line-height:1;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:1;box-sizing:border-box}
+#mu #mStart{position:absolute;inset:0;width:100%;transition:opacity .2s,visibility .2s}
+#mu.open #mStart{opacity:0;visibility:hidden;pointer-events:none}
+#mu #mToggle,#mu #mRestart{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s .15s,visibility .25s .15s}
+#mu.open #mToggle,#mu.open #mRestart{opacity:1;visibility:visible;pointer-events:auto}
+#mu.open #mToggle{border-right:1px solid var(--ink)}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="0 və 1-lərdən yaranan 3D gül buketi"></canvas>
+<button id="r" aria-label="Yenilə">↻</button>
+<div id="mu">
+  <button id="mStart" aria-label="Mahnını başlat"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg></button>
+  <button id="mToggle" aria-label="Dayandır"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg></button>
+  <button id="mRestart" aria-label="Mahnını yenidən başlat">⟲</button>
+</div>
+<audio id="aud" src="img.mp3" preload="auto" loop></audio>
+<canvas id="hand" style="position:fixed;inset:0;pointer-events:none"></canvas>
+<p id="msg" style="position:fixed;left:12px;right:12px;bottom:8px;text-align:center;color:var(--ink);font:14px system-ui,sans-serif;pointer-events:none">Kamera yüklənir…</p>
+<video id="v" playsinline muted style="display:none"></video>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+const c=document.getElementById('c'),gl=c.getContext('webgl',{antialias:false}),TAU=Math.PI*2;
+const rnd=(a=1,b=0)=>b+Math.random()*(a-b);
+const PAL=[
+ ['#ff2d55','#ff5fa2','#ffb020','#c77dff','#3db8ff','#ffe45c','#ff6a3d'],
+ ['#ffffff','#ff8fc7','#ff4f8b','#a594ff','#6fdcff','#ffd6e8','#ff7aa8'],
+ ['#ffd000','#ff8a00','#ff3d7f','#f5f0ff','#d26bff','#ffe970','#ff5533']];
+// Hər nöqtə 0 və ya 1-dir; rəqəmlər əvvəlcədən çəkilir ki, animasiya axıcı olsun
+const mix=(c,t,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(c.slice(i,i+2),16)*(1-k)+t*k).toString(16).padStart(2,'0')).join('');
+const add=(a,b,k=1)=>[a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k];
+const norm=a=>{const l=Math.hypot(...a);return a.map(v=>v/l)};
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const heads=Array.from({length:7},(_,i)=>{
+  const q=i*TAU/6,t=i?1:0;
+  const p=[Math.cos(q)*t*140,190-t*105,Math.sin(q)*t*140];
+  const n=norm([p[0],t?105:1,p[2]+(t?0:.01)]),u=norm(cross(n,[.3,0,1])),v=cross(n,u);
+  return{p,n,u,v};
+});
+const pts=[];
+function point(shapes){pts.push({s:shapes,ch:Math.random()<.5?'0':'1',from:[rnd(-400,400),rnd(-400,400),rnd(-400,400)],wait:rnd(1.2),th:Math.random()})}
+const same=(p,col)=>point([0,1,2].map(()=>[p,col]));
+// Ləçək: parlaq kontur və tünd iç hissə
+heads.forEach((h,i)=>{
+  for(let j=0;j<600;j++){
+    const edge=j%5<3,t=Math.sqrt(rnd(1,.02)),side=edge?(j%2?1:-1):rnd(.7,-.7),jj=Math.floor(j/5);
+    point([0,1,2].map(v=>{
+      const base=PAL[v][(i+v*2)%7];let col=edge?mix(base,255,.45):mix(base,0,.25),ang,len,wid,lift,r0=0;
+      if(j<40){const q=rnd(TAU),r=Math.sqrt(rnd())*13;return[add(add(add(h.p,h.u,Math.cos(q)*r),h.v,Math.sin(q)*r),h.n,v?14:6),v===1?'#ffe45c':v?'#ff9d00':mix(base,255,.6)]}
+      if(v===0){const layer=jj%3,k=Math.floor(jj/3)%5;ang=k*TAU/5+layer*.62+i;len=[70,50,30][layer];wid=len*.56;lift=[8,26,40][layer]}
+      else{const n=v===1?6:11,k=jj%n;ang=k*TAU/n+i;len=v===1?74:76;wid=v===1?31:14;lift=v===1?30:6;r0=12}
+      const r=r0+t*(len-r0),w=side*wid*Math.pow(Math.sin(Math.PI*Math.min(t,.999)*.93),.6);
+      const co=Math.cos(ang),si=Math.sin(ang);
+      return[add(add(add(h.p,h.u,co*r-si*w),h.v,si*r+co*w),h.n,t*t*lift+(edge?3:0)),col];
+    }));
+  }
+  for(let j=0;j<30;j++){const t=j/29,end=[h.p[0]*.05,-225,h.p[2]*.05],tie=[h.p[0]*.08,-90,h.p[2]*.08];
+    same([0,1,2].map(k=>(1-t)**2*h.p[k]+2*t*(1-t)*tie[k]+t*t*end[k]),'#3ddc68')}
+});
+// Yarpaqlar: kontur, orta damar, iç hissə
+for(let i=0;i<6;i++){const q=(i+.5)*TAU/6,dir=norm([Math.cos(q),.25,Math.sin(q)]),sd=[-Math.sin(q),0,Math.cos(q)];
+  for(let j=0;j<100;j++){const t=rnd(),m=j%5,w=(m<3?(j%2?1:-1):m<4?0:rnd(.7,-.7))*Math.sin(t*Math.PI)*36;
+    same(add(add([0,15,0],dir,75+t*145),sd,w),m<3?'#8dff9e':m<4?'#d5ffd0':'#159a52')}}
+// Bükülmə kağızı: qıvrımlar və kənar xətti
+for(let j=0;j<700;j++){const rim=j<220,fold=j%2,t=rim?1:Math.sqrt(rnd()),q=fold||rim?rnd(TAU):Math.floor(rnd(12))*TAU/12,r=22+t*118;
+  same([Math.cos(q)*r,-95+t*(130+Math.sin(q*6)*14),Math.sin(q)*r],rim?'#ffd9f4':fold?'#8a55c4':'#e3a6ff')}
+for(let j=0;j<220;j++){const q=rnd(TAU),s=j%2?1:-1,t=rnd();
+  if(j<60)same([Math.cos(q)*27,-95+rnd(-8,8),Math.sin(q)*27],'#ff1f4b');
+  else if(j<170)same([s*(1-Math.cos(q))*34,-95+Math.sin(q)*24,30],'#ff3b62');
+  else same([s*(8+t*48),-100-t*95,30+rnd(-4,4)],'#ff1f4b')}
+
+let w,h,M,zoom,t0,last,held=0,vx=0,vy=0;
+let dpr=1;
+function size(){dpr=Math.min(devicePixelRatio||1,1.5);w=c.clientWidth;h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;gl.viewport(0,0,c.width,c.height)}
+function reset(){M=[1,0,0,0,1,0,0,0,1];zoom=1;vx=vy=0;turn(0,.42);t0=last=performance.now()}
+// Ekran oxları ətrafında fırlatma: istənilən istiqamətə 360°
+function turn(ax,ay){
+  for(const [a,i,j] of [[ax,0,2],[ay,2,1]]){
+    const co=Math.cos(a),si=Math.sin(a);
+    for(let k=0;k<3;k++){const p=M[i*3+k],q=M[j*3+k];M[i*3+k]=p*co+q*si;M[j*3+k]=q*co-p*si}
+  }
+}
+// Öz oxu ətrafında yavaş fırlanma
+function spin(a){const co=Math.cos(a),si=Math.sin(a);for(let r=0;r<9;r+=3){const p=M[r],q=M[r+2];M[r]=p*co-q*si;M[r+2]=p*si+q*co}}
+const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
+// Bütün hesablama qrafik çipdə aparılır
+const VS=`attribute vec3 p0,p1,p2,c0,c1,c2,from,info;
+uniform mat3 M;uniform vec3 A,B,view;uniform float m,t,dpr,ex;uniform vec2 hand;
+varying vec3 col;varying float ch;
+void main(){
+ vec3 g=mix(p0*A.x+p1*A.y+p2*A.z,p0*B.x+p1*B.y+p2*B.z,m);
+ float e=smoothstep(0.,1.,(t-info.x)/2.);
+ vec3 r=(mix(from,g,e)+from*ex*1.3)*M;
+ r.xy=mix(r.xy,hand,ex*.4);
+ float k=900./(900.-r.z)*view.z;
+ gl_Position=vec4(r.x*k*2./view.x,r.y*k*2./view.y-.2,-r.z/1000.,1.);
+ gl_PointSize=7.5*k*dpr;
+ col=mix(c0*A.x+c1*A.y+c2*A.z,c0*B.x+c1*B.y+c2*B.z,m)*clamp(.85+r.z/450.,.45,1.);
+ ch=info.y;
+}`;
+const FS=`precision mediump float;uniform sampler2D tex;varying vec3 col;varying float ch;
+void main(){
+ vec2 u=gl_PointCoord;
+ if(texture2D(tex,vec2((u.x+ch)*.5,u.y)).a<.4)discard;
+ gl_FragColor=vec4(col,1.);
+}`;
+const pr=gl.createProgram();
+for(const [type,src] of [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);gl.attachShader(pr,sh)}
+gl.linkProgram(pr);gl.useProgram(pr);
+function attr(name,fn){
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pts.flatMap(fn)),gl.STATIC_DRAW);
+  const l=gl.getAttribLocation(pr,name);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,3,gl.FLOAT,false,0,0);
+}
+const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255);
+for(const v of [0,1,2]){attr('p'+v,p=>p.s[v][0]);attr('c'+v,p=>rgb(p.s[v][1]))}
+attr('from',p=>p.from);attr('info',p=>[p.wait,+p.ch,0]);
+const atlas=document.createElement('canvas');atlas.width=128;atlas.height=64;
+const g=atlas.getContext('2d');g.font='bold 66px ui-monospace, Menlo, monospace';g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';
+g.fillText('0',32,35);g.fillText('1',96,35);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas);
+for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);
+for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,1);
+const U={};for(const n of ['M','A','B','view','m','t','dpr','ex','hand'])U[n]=gl.getUniformLocation(pr,n);
+let seen=false,open=false,ex=0,px=0,py=0,prev=null;
+const one=i=>[+(i===0),+(i===1),+(i===2)];
+function draw(now){
+  const dt=Math.min(.05,(now-last)/1000),t=(now-t0)/1000,f=dt*60;last=now;
+  if(!held){turn(vx*f,vy*f);const d=Math.pow(.93,f);vx*=d;vy*=d;if(!seen)spin(dt*.35)}
+  ex+=((open?1:0)-ex)*(1-Math.exp(-dt*(open?3:7)));
+  const sc=Math.min(w/440,h/560)*zoom;
+  gl.uniform1f(U.ex,ex);gl.uniform2f(U.hand,px*w/sc,py*h/sc);
+  const T=Math.max(0,t-3)/9,v=Math.floor(T)%3;
+  gl.uniformMatrix3fv(U.M,false,M);
+  gl.uniform3fv(U.A,one(v));gl.uniform3fv(U.B,one((v+1)%3));
+  gl.uniform1f(U.m,smooth((T%1)*3-2));gl.uniform1f(U.t,t);gl.uniform1f(U.dpr,dpr);
+  gl.uniform3f(U.view,w,h,Math.min(w/440,h/660)*zoom);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.drawArrays(gl.POINTS,0,pts.length);
+  requestAnimationFrame(draw);
+}
+// Bir barmaq fırladır, iki barmaq və ya siçan təkəri yaxınlaşdırır
+const fingers=new Map();
+const setZoom=z=>zoom=Math.max(.5,Math.min(5,z));
+const gap=()=>{const [a,b]=[...fingers.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});held=1;vx=vy=0};
+c.onpointermove=e=>{
+  const f=fingers.get(e.pointerId);if(!f)return;
+  const before=fingers.size===2?gap():0,dx=e.clientX-f.x,dy=e.clientY-f.y;
+  f.x=e.clientX;f.y=e.clientY;
+  if(seen)return;
+  if(fingers.size===1){vx=dx*.012;vy=dy*.012;turn(vx,vy)}
+  else if(before)setZoom(zoom*gap()/before);
+};
+document.addEventListener('gesturestart',e=>e.preventDefault());
+c.onpointerup=c.onpointercancel=c.onlostpointercapture=e=>{fingers.delete(e.pointerId);held=fingers.size};
+c.addEventListener('wheel',e=>{e.preventDefault();setZoom(zoom*Math.exp(-e.deltaY*.0015))},{passive:false});
+document.getElementById('r').onclick=()=>{reset();const y=document.getElementById('tx');y.replaceWith(y.cloneNode(true))};
+addEventListener('resize',size);
+// Ekrana toxunmaq buketə təsir etmir
+c.onpointerdown=c.onpointermove=null;
+size();reset();requestAnimationFrame(draw);
+
+// Əl ilə idarə: açıq əl dağıdır, yumruq yığır və fırladır
+const msg=document.getElementById('msg'),video=document.getElementById('v');
+const over=document.getElementById('hand'),o=over.getContext('2d');
+const LINKS=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function onHand(res){
+  const L=res.multiHandLandmarks&&res.multiHandLandmarks[0];
+  over.width=w;over.height=h;seen=!!L;
+  if(!L){open=false;prev=null;msg.textContent='Əlini kameraya göstər';return}
+  const far=i=>Math.hypot(L[i].x-L[0].x,L[i].y-L[0].y);
+  const fist=[8,12,16,20].filter(i=>far(i)<far(i-2)).length>=3;
+  open=!fist;
+  px=.5-L[9].x;py=.5-L[9].y;
+  if(fist){if(prev)turn((prev.x-L[9].x)*7,(L[9].y-prev.y)*7);prev={x:L[9].x,y:L[9].y}}else prev=null;
+  const pinch=Math.hypot(L[4].x-L[8].x,L[4].y-L[8].y);
+  zoom+=(Math.max(.7,Math.min(4,.6+pinch*8))-zoom)*.1;
+  o.strokeStyle='#5ad1ff';o.lineWidth=2;o.globalAlpha=.7;o.beginPath();
+  for(const [a,b] of LINKS){o.moveTo((1-L[a].x)*w,L[a].y*h);o.lineTo((1-L[b].x)*w,L[b].y*h)}
+  o.stroke();
+  msg.textContent=fist?'Yumruq: yığılır, hərəkət etdirib fırlat':'Açıq əl: dağılır';
+}
+async function startCamera(){
+  try{
+    const hands=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/'+f});
+    hands.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.6,minTrackingConfidence:.6});
+    hands.onResults(onHand);
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'}});
+    await video.play();
+    const step=async()=>{await hands.send({image:video});requestAnimationFrame(step)};
+    await step();
+  }catch(e){seen=open=false;msg.textContent=typeof Hands==='undefined'?'Əl tanıma modeli yüklənmədi: interneti yoxla.'
+    :!navigator.mediaDevices?'Bu açılışda kamera yoxdur: səhifəni HTTPS linki ilə brauzerdə aç.'
+    :e.name==='NotAllowedError'?'Kameraya icazə verilməyib: brauzer ayarlarından icazə ver.'
+    :'Kamera açılmadı: '+e.name+' '+e.message}
+}
+startCamera();
+
+// Mahnı düyməsi: başlat, dayandır/davam et və yenidən başlat
+const aud=document.getElementById('aud'),mu=document.getElementById('mu'),mStart=document.getElementById('mStart'),mToggle=document.getElementById('mToggle'),mRestart=document.getElementById('mRestart');
+const I_PAUSE='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+const I_PLAY='<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const setIcon=()=>{const p=aud.paused;mToggle.innerHTML=p?I_PLAY:I_PAUSE;mToggle.setAttribute('aria-label',p?'Davam et':'Dayandır')};
+aud.onplay=aud.onpause=setIcon;
+mStart.onclick=()=>{mu.classList.add('open');aud.play().then(setIcon).catch(setIcon);setIcon()};
+mToggle.onclick=()=>{if(aud.paused)aud.play().then(setIcon).catch(setIcon);else aud.pause()};
+mRestart.onclick=()=>{aud.currentTime=0;aud.play().then(setIcon).catch(setIcon)};
+</script>
+</body>
+</html>
